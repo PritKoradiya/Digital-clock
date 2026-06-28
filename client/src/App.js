@@ -120,6 +120,60 @@ function AlarmSystem({ onSetAlarm, onConfirmAlarm, onStopAlarm, alarmState, alar
   );
 }
 
+function WeatherPanel({ weather, theme }) {
+  const getWeatherEmoji = (code) => {
+    if (code === undefined || code === null) return '🌡️';
+    if (code === 0) return '☀️';
+    if (code <= 3) return '⛅';
+    if (code <= 49) return '🌫️';
+    if (code <= 69) return '🌧️';
+    if (code <= 77) return '❄️';
+    if (code <= 82) return '🌦️';
+    if (code <= 86) return '🌨️';
+    if (code <= 99) return '⛈️';
+    return '🌡️';
+  };
+
+  const getDescription = (code) => {
+    if (code === undefined || code === null) return '';
+    if (code === 0) return 'Clear Sky';
+    if (code <= 3) return 'Partly Cloudy';
+    if (code <= 49) return 'Foggy';
+    if (code <= 59) return 'Drizzle';
+    if (code <= 69) return 'Rain';
+    if (code <= 77) return 'Snow';
+    if (code <= 82) return 'Rain Showers';
+    if (code <= 86) return 'Snow Showers';
+    if (code <= 99) return 'Thunderstorm';
+    return '';
+  };
+
+  return (
+    <div className="card weather-card" style={{ '--glow-color': theme.primary }}>
+      {weather.status === 'loading' && (
+        <div className="weather-loading">Detecting location...</div>
+      )}
+      {weather.status === 'denied' && (
+        <div className="weather-error">Location access denied</div>
+      )}
+      {weather.status === 'error' && (
+        <div className="weather-error">Weather unavailable</div>
+      )}
+      {weather.status === 'success' && weather.data && (
+        <div className="weather-info">
+          <div className="weather-location">
+            📍 {weather.data.city}{weather.data.region ? `, ${weather.data.region}` : ''}
+          </div>
+          <div className="weather-temp">
+            {getWeatherEmoji(weather.data.code)} {Math.round(weather.data.temp)}°C
+            {weather.data.code !== undefined && ` • ${getDescription(weather.data.code)}`}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [time, setTime] = useState('');
   const [date, setDate] = useState('');
@@ -128,6 +182,7 @@ function App() {
   const [alarmState, setAlarmState] = useState('idle');
   const [alarmTime, setAlarmTime] = useState('');
   const [alarmTriggered, setAlarmTriggered] = useState(false);
+  const [weather, setWeather] = useState({ status: 'loading', data: null });
   const audioRef = useRef(null);
 
   const getTimeForTimezone = useCallback((tz) => {
@@ -173,6 +228,52 @@ function App() {
     return () => clearInterval(check);
   }, [alarmState, alarmTime, alarmTriggered]);
 
+  useEffect(() => {
+    const fetchWeather = async (lat, lon) => {
+      try {
+        const geoRes = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`
+        );
+        const geoData = await geoRes.json();
+        const addr = geoData.address || {};
+
+        const weatherRes = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`
+        );
+        const weatherJson = await weatherRes.json();
+        const cw = weatherJson.current_weather;
+
+        setWeather({
+          status: 'success',
+          data: {
+            city: addr.city || addr.town || addr.village || addr.county || 'Unknown',
+            region: addr.state || addr.country || '',
+            temp: cw.temperature,
+            code: cw.weathercode,
+          },
+        });
+      } catch {
+        setWeather({ status: 'error', data: null });
+      }
+    };
+
+    if (!navigator.geolocation) {
+      setWeather({ status: 'error', data: null });
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => fetchWeather(pos.coords.latitude, pos.coords.longitude),
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setWeather({ status: 'denied', data: null });
+        } else {
+          setWeather({ status: 'error', data: null });
+        }
+      }
+    );
+  }, []);
+
   const handleSetAlarm = (time) => {
     if (!time) {
       setAlarmState('idle');
@@ -215,6 +316,8 @@ function App() {
         </h1>
 
         <ClockDisplay time={time} date={date} theme={currentTheme} />
+
+        <WeatherPanel weather={weather} theme={currentTheme} />
 
         <div className="controls-grid">
           <ThemeSelector themes={THEMES} activeTheme={theme} onSelect={setTheme} />
